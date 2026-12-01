@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The Parola mark on the rounded square macOS app icons use: 824 px wide, centred on a 1024 px canvas. -->
+  <defs>
+    <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#4338ca"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#fill)"/>
+  <g transform="translate(100 100) scale(25.75)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round">
+    <path d="M9 13v6M13.7 9.5v13M18.3 12v8M23 14.5v3"/>
+  </g>
+</svg>

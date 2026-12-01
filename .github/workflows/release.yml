@@ -1,0 +1,39 @@
+name: Release
+
+# Pushing a version tag (v1.2.3) builds the app and publishes it as a GitHub
+# release with a disk image for Apple Silicon and one for Intel.
+# ./release.sh creates and pushes such a tag.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: The tag must match the version in package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      - run: npm ci
+
+      - name: Build the app and the disk images
+        run: npm run dist
+
+      - name: Check the signatures are intact
+        run: codesign --verify --deep --strict dist/mac-arm64/Parola.app dist/mac/Parola.app
+
+      - name: Publish the release
+        run: gh release create "$GITHUB_REF_NAME" dist/Parola-arm64.dmg dist/Parola-x64.dmg --title "Parola ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

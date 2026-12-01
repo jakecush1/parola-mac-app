@@ -1,0 +1,66 @@
+{
+  "name": "parola-mac",
+  "productName": "Parola",
+  "version": "1.0.0",
+  "description": "Free, real-time speech-to-text for the Mac. It runs on your own computer; your audio never leaves it.",
+  "license": "MIT",
+  "author": "The Parola authors",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "homepage": "https://github.com/jakecush1/parola-mac",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jakecush1/parola-mac.git"
+  },
+  "scripts": {
+    "postinstall": "node scripts/vendor.mjs",
+    "start": "electron .",
+    "dist": "electron-builder --mac --publish never",
+    "test": "node scripts/e2e.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.2"
+  },
+  "build": {
+    "appId": "io.github.jakecush1.parola",
+    "productName": "Parola",
+    "copyright": "Copyright © 2026 The Parola authors",
+    "files": [
+      "main.js",
+      "app/**/*"
+    ],
+    "electronLanguages": [
+      "en",
+      "es",
+      "fr",
+      "it"
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Parola-${arch}.${ext}",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Parola turns what you say into text. The audio is processed on this Mac and is never uploaded."
+      }
+    },
+    "dmg": {
+      "title": "Parola",
+      "writeUpdateInfo": false
+    }
+  }
+}
