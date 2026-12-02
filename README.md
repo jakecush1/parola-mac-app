@@ -12,20 +12,30 @@ Looking for the code? [Run it from source](#run-it-from-source) takes four comma
 
 ## Download
 
+Open Terminal (it is in Applications → Utilities, or search for it with Spotlight), paste this line and press Return:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jakecush1/parola-mac-app/main/install.sh | bash
+```
+
+It downloads the newest Parola for your Mac's chip, puts it in your Applications folder and opens it. Run the same line again later to update. Everything it does is in [install.sh](install.sh), which is short enough to read first.
+
+Or download the disk image and install it by hand:
+
 **[Download Parola for Apple Silicon](https://github.com/jakecush1/parola-mac-app/releases/latest/download/Parola-arm64.dmg)** (Macs with an M1 chip or newer, about 175 MB)
 
 [Download for Intel Macs](https://github.com/jakecush1/parola-mac-app/releases/latest/download/Parola-x64.dmg) · [All versions](https://github.com/jakecush1/parola-mac-app/releases)
 
 Parola needs macOS 13 or newer. To see which Mac you have, open the Apple menu and choose About This Mac: a chip named "Apple M…" is Apple Silicon.
 
-### Install
+### Install by hand
 
 1. Open the downloaded `.dmg` file and drag **Parola** onto **Applications**.
 2. Open Parola from your Applications folder. The first time, macOS says it could not verify the app and does not open it. Click **Done**.
 3. Open **System Settings → Privacy & Security**, scroll down to the message about Parola, and click **Open Anyway**. Confirm with your password or Touch ID.
 4. Press the microphone. When macOS asks whether Parola may use it, click **Allow**.
 
-Steps 2 and 3 are needed once. macOS shows that warning for every app whose maker has not bought a developer certificate from Apple. Parola is free and has none. If you prefer Terminal, this command does the same as steps 2 and 3:
+Steps 2 and 3 are needed once. macOS shows that warning for every app whose maker has not bought a developer certificate from Apple. Parola is free and has none. The install line above does this step for you. If you prefer Terminal, this command does the same as steps 2 and 3:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Parola.app
@@ -144,6 +154,7 @@ This sets the version number, commits, tags and pushes. GitHub then builds both 
 
 | Path | What it does |
 | --- | --- |
+| `install.sh` | The one-line install: downloads the newest release for the Mac's chip into Applications |
 | `main.js` | The Mac side: the window, the menu, the microphone permission, and serving the page |
 | `ai.js` | The AI summary: starts the bundled Ollama (or talks to one already running), downloads the model, and asks it for the notes |
 | `preload.cjs` | The bridge that lets the page ask `ai.js` for a summary, and nothing else |
@@ -177,7 +188,7 @@ Your audio and your transcript are processed on your Mac and are not sent anywhe
 - It does not label who is speaking.
 - The AI summary is written by a small language model. It can misread the transcript or leave things out, and it cannot know anything that was not said.
 - It is developed and tested on Apple Silicon. The Intel build has only been started on an Apple Silicon Mac, not tried on an Intel one.
-- The app does not update itself. To update, download the newest version and replace the old one.
+- The app does not update itself. To update, run the install line again, or download the newest version and replace the old one.
 
 ## Credits and licences
 

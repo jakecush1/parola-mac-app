@@ -65,6 +65,26 @@ const VENDOR_DIR = path.join(ROOT, 'app', 'vendor');
 const OLLAMA_DIR = path.join(ROOT, 'vendor', 'ollama');
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+// Downloads a file, trying three times, since a dropped connection halfway through a large
+// file is the usual way this script fails. Checks the result against the expected hash.
+async function download(url, expected) {
+  let error;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`the server answered ${response.status}`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const hash = sha256(bytes);
+      if (hash !== expected) throw new Error(`its SHA-256 is ${hash}, expected ${expected}`);
+      return bytes;
+    } catch (caught) {
+      error = caught;
+      if (attempt < 3) console.error(`vendor: ${url}: ${caught.message}; trying again`);
+    }
+  }
+  throw error;
+}
+
 await mkdir(VENDOR_DIR, { recursive: true });
 
 let failed = false;
@@ -74,11 +94,7 @@ for (const file of FILES) {
   if (existing && sha256(existing) === file.sha256) continue;
 
   try {
-    const response = await fetch(file.url);
-    if (!response.ok) throw new Error(`the server answered ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const hash = sha256(bytes);
-    if (hash !== file.sha256) throw new Error(`its SHA-256 is ${hash}, expected ${file.sha256}`);
+    const bytes = await download(file.url, file.sha256);
     await writeFile(target, bytes);
     console.log(`vendor: fetched ${file.name} (${(bytes.length / 1e6).toFixed(1)} MB)`);
   } catch (error) {
@@ -95,11 +111,7 @@ if ((await readFile(versionFile, 'utf8').catch(() => '')).trim() !== OLLAMA.vers
     await rm(OLLAMA_DIR, { recursive: true, force: true });
     await mkdir(OLLAMA_DIR, { recursive: true });
     console.log(`vendor: fetching Ollama ${OLLAMA.version} (about 190 MB)…`);
-    const response = await fetch(OLLAMA.url);
-    if (!response.ok) throw new Error(`the server answered ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const hash = sha256(bytes);
-    if (hash !== OLLAMA.sha256) throw new Error(`its SHA-256 is ${hash}, expected ${OLLAMA.sha256}`);
+    const bytes = await download(OLLAMA.url, OLLAMA.sha256);
     await writeFile(archive, bytes);
     execFileSync('/usr/bin/tar', ['-xzf', archive, '-C', OLLAMA_DIR, ...OLLAMA.skip.flatMap((pattern) => ['--exclude', pattern])]);
     await writeFile(versionFile, `${OLLAMA.version}\n`);
