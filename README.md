@@ -12,9 +12,9 @@ Looking for the code? [Run it from source](#run-it-from-source) takes four comma
 
 ## Download
 
-**[Download Parola for Apple Silicon](https://github.com/jakecush1/parola-mac/releases/latest/download/Parola-arm64.dmg)** (Macs with an M1 chip or newer, about 175 MB)
+**[Download Parola for Apple Silicon](https://github.com/jakecush1/parola-mac-app/releases/latest/download/Parola-arm64.dmg)** (Macs with an M1 chip or newer, about 175 MB)
 
-[Download for Intel Macs](https://github.com/jakecush1/parola-mac/releases/latest/download/Parola-x64.dmg) · [All versions](https://github.com/jakecush1/parola-mac/releases)
+[Download for Intel Macs](https://github.com/jakecush1/parola-mac-app/releases/latest/download/Parola-x64.dmg) · [All versions](https://github.com/jakecush1/parola-mac-app/releases)
 
 Parola needs macOS 13 or newer. To see which Mac you have, open the Apple menu and choose About This Mac: a chip named "Apple M…" is Apple Silicon.
 
@@ -79,8 +79,8 @@ Anyone can clone this repository and run Parola on their own Mac. It is the same
 - An internet connection for the first setup, and about 1 GB of free disk space, plus whatever speech and AI models you choose to download later.
 
 ```sh
-git clone https://github.com/jakecush1/parola-mac.git
-cd parola-mac
+git clone https://github.com/jakecush1/parola-mac-app.git
+cd parola-mac-app
 npm install
 npm start
 ```
@@ -190,4 +190,3 @@ Parola's own code is released under the [MIT licence](LICENSE).
 - [Llama 3.2 and 3.1](https://www.llama.com) by Meta, under the Llama community licence; [Qwen 2.5](https://github.com/QwenLM/Qwen2.5) by Alibaba, Apache 2.0
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft, MIT
 - [Electron](https://github.com/electron/electron), MIT
-# parola-mac-app

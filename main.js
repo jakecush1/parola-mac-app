@@ -4,14 +4,16 @@
 // app://parola/, an address Chromium treats like https, so the microphone,
 // workers, WebGPU and storage behave the way they do online.
 
-import { app, BrowserWindow, Menu, protocol, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, Menu, protocol, session, shell, systemPreferences } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { removeModels, setupAI } from './ai.js';
 
-const PAGE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'app');
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PAGE_DIR = path.join(ROOT, 'app');
 const ORIGIN = 'app://parola';
-const REPOSITORY = 'https://github.com/jakecush1/parola-mac';
+const REPOSITORY = 'https://github.com/jakecush1/parola-mac-app';
 const WEBSITE = 'https://maestra-dupe.vercel.app';
 const MICROPHONE_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
 
@@ -23,8 +25,9 @@ const TYPES = {
   '.wasm': 'application/wasm',
 };
 
-// Code runs only from the app's own files. The network is used for one thing:
-// downloading the speech models (from the Hugging Face Hub and its CDN).
+// Code runs only from the app's own files. The page uses the network for one
+// thing: downloading the speech models (from the Hugging Face Hub and its CDN).
+// The AI summary's model is downloaded by the Mac side (ai.js), not the page.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
@@ -48,6 +51,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const ours = (url) => typeof url === 'string' && (url === ORIGIN || url.startsWith(`${ORIGIN}/`));
+const fromOurPage = (event) => ours(event.senderFrame?.url);
 
 async function servePage(request) {
   const url = new URL(request.url);
@@ -105,6 +109,7 @@ function setMenu() {
         role: 'help',
         submenu: [
           { label: 'Microphone Settings…', click: () => shell.openExternal(MICROPHONE_SETTINGS) },
+          { label: 'Remove AI Summary Models…', click: removeAIModels },
           { type: 'separator' },
           { label: 'Parola on GitHub', click: () => shell.openExternal(REPOSITORY) },
           { label: 'Parola on the Web', click: () => shell.openExternal(WEBSITE) },
@@ -115,6 +120,29 @@ function setMenu() {
 }
 
 let window = null;
+
+// Deletes the downloaded summary models to free the disk space. The feature stays
+// available: asking for a summary again offers the download again.
+async function removeAIModels() {
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    message: 'Remove the AI summary models?',
+    detail: 'This deletes the language models downloaded for AI summaries and frees their disk space. Asking for a summary again will offer the download again.',
+    buttons: ['Remove', 'Cancel'],
+    cancelId: 1,
+  });
+  if (response !== 0) return;
+  const result = await removeModels();
+  if (result.kind === 'running') {
+    await dialog.showMessageBox(window, {
+      type: 'info',
+      message: 'The models are in your own Ollama',
+      detail: `Parola is using the Ollama already running on this Mac, so the summary models are in its library, next to any models you had before. Parola leaves that library alone. To remove them, run in Terminal:\n\n${result.tags.map((tag) => `ollama rm ${tag}`).join('\n')}`,
+    });
+    return;
+  }
+  window?.webContents.send('ai:reset');
+}
 
 function createWindow() {
   window = new BrowserWindow({
@@ -127,7 +155,7 @@ function createWindow() {
     show: false,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 20, y: 24 },
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(ROOT, 'preload.cjs') },
   });
   const contents = window.webContents;
 
@@ -185,6 +213,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     protocol.handle('app', servePage);
     setPermissions();
+    setupAI(fromOurPage);
     setMenu();
     createWindow();
   });

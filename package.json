@@ -1,17 +1,20 @@
 {
   "name": "parola-mac",
   "productName": "Parola",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Free, real-time speech-to-text for the Mac. It runs on your own computer; your audio never leaves it.",
   "license": "MIT",
   "author": "The Parola authors",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "main": "main.js",
-  "homepage": "https://github.com/jakecush1/parola-mac",
+  "homepage": "https://github.com/jakecush1/parola-mac-app",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jakecush1/parola-mac.git"
+    "url": "https://github.com/jakecush1/parola-mac-app.git"
   },
   "scripts": {
     "postinstall": "node scripts/vendor.mjs",
@@ -30,7 +33,15 @@
     "copyright": "Copyright © 2026 The Parola authors",
     "files": [
       "main.js",
+      "ai.js",
+      "preload.cjs",
       "app/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/ollama",
+        "to": "ollama"
+      }
     ],
     "electronLanguages": [
       "en",

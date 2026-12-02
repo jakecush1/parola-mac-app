@@ -72,8 +72,16 @@ button, select { font: inherit; color: inherit; }
 
 /* -------------------------------------------------------------- stage */
 
+/* The transcript, and (in the desktop app) the AI summary beside it. */
+.split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
 #stage {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   scroll-behavior: smooth;
@@ -479,6 +487,184 @@ body.is-listening.no-meter .mic-ring { animation: breathe 1.8s ease-in-out infin
   outline-offset: 2px;
 }
 
+/* --------------------------------------------------------- AI summary */
+
+.summary {
+  flex: 0 0 50%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--wash);
+}
+
+.summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 8px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.summary-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.summary-title h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.summary-model {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 24px 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6.5l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 7px center / 12px;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.summary-tools { display: flex; flex: none; gap: 0; }
+.summary-tools .tool { min-width: 44px; padding: 5px 6px 4px; font-size: 0.625rem; }
+.summary-tools .tool svg { width: 18px; height: 18px; }
+
+.summary-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 26px 32px 22px;
+  font-size: 1rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+.summary-body h3,
+.summary-body h4 {
+  margin: 1.2em 0 0.45em;
+  color: var(--ink-faint);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.summary-body > :first-child { margin-top: 0; }
+.summary-body p { margin: 0 0 0.8em; }
+.summary-body ul, .summary-body ol { margin: 0 0 0.8em; padding-left: 1.3em; }
+.summary-body li { margin: 0 0 0.45em; }
+.summary-body li::marker { color: var(--accent); }
+
+/* Blinking caret while the summary is still being written. */
+body.is-summarizing .summary-body > :last-child::after,
+body.is-summarizing .summary-body > :last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  vertical-align: -0.16em;
+  animation: blink 1.1s steps(1) infinite;
+}
+
+body.is-summarizing .summary-body > :last-child:is(ul, ol)::after { content: none; }
+
+.summary-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 22px 11px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+}
+
+.summary-card {
+  max-width: 32em;
+  margin: 28px auto;
+  text-align: center;
+}
+
+.summary-card h3 {
+  margin: 0 0 12px;
+  color: var(--ink);
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-transform: none;
+}
+
+.summary-card p { color: var(--ink-soft); font-size: 0.9375rem; }
+.summary-card .meta { color: var(--ink-faint); font-size: 0.8125rem; }
+.summary-card .error { color: #c0282d; }
+
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.button-primary,
+.button-ghost {
+  padding: 10px 18px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.button-primary { background: var(--accent); color: #fff; }
+.button-primary:hover { background: var(--accent-deep); }
+.button-ghost { border-color: var(--line); background: var(--bg); color: var(--ink-soft); }
+.button-ghost:hover { border-color: #cfd6e2; color: var(--ink); }
+
+.summary-progress {
+  height: 6px;
+  margin: 22px 0 10px;
+  border-radius: 3px;
+  background: var(--accent-wash);
+  overflow: hidden;
+}
+
+.summary-progress div {
+  width: 0;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.25s ease-out;
+}
+
+.summary-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  border: 2px solid var(--accent-wash);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  vertical-align: -2px;
+  animation: spin 0.8s linear infinite;
+}
+
 /* -------------------------------------------------------------- toast */
 
 .toast {
@@ -516,6 +702,9 @@ body.is-listening.no-meter .mic-ring { animation: breathe 1.8s ease-in-out infin
 /* ------------------------------------------------------- small screens */
 
 @media (max-width: 860px) {
+  .split { flex-direction: column; }
+  .summary { flex: 0 0 50%; border-left: 0; border-top: 1px solid var(--line); }
+  .summary-body { padding: 14px 16px 24px; }
   .top { padding: 14px 16px; }
   .column { padding: 4px 16px 40px; }
   .transcript, .waiting { font-size: 1.1875rem; }

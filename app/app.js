@@ -46,6 +46,16 @@ const el = {
   clear: $('clear'),
   privacy: $('privacy'),
   toast: $('toast'),
+  ai: $('ai'),
+  summary: $('summary'),
+  aiModel: $('aiModel'),
+  summaryUpdate: $('summaryUpdate'),
+  summaryCopy: $('summaryCopy'),
+  summarySave: $('summarySave'),
+  summarySaveMenu: $('summarySaveMenu'),
+  summaryClose: $('summaryClose'),
+  summaryBody: $('summaryBody'),
+  summaryStatus: $('summaryStatus'),
 };
 
 // ------------------------------------------------------------------ state
@@ -346,6 +356,7 @@ function refresh() {
   el.clear.disabled = state.items.length === 0;
   el.stamps.setAttribute('aria-pressed', String(state.showTimes));
   el.transcript.classList.toggle('show-times', state.showTimes);
+  refreshSummary();
 
   if (state.mode === 'browser') {
     el.privacy.textContent =
@@ -872,6 +883,8 @@ el.copy.addEventListener('click', async () => {
 function closeMenu() {
   el.downloadMenu.hidden = true;
   el.download.setAttribute('aria-expanded', 'false');
+  el.summarySaveMenu.hidden = true;
+  el.summarySave.setAttribute('aria-expanded', 'false');
 }
 
 el.download.addEventListener('click', (event) => {
@@ -881,18 +894,21 @@ el.download.addEventListener('click', (event) => {
   el.download.setAttribute('aria-expanded', String(open));
 });
 
-el.downloadMenu.addEventListener('click', (event) => {
-  const format = event.target.closest('button')?.dataset.format;
-  if (!format) return;
-  const body = format === 'srt' ? asSrt() : `${asText()}\n`;
+function saveFile(name, body) {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
-  link.download = `transcript-${stamp}.${format}`;
+  link.download = name.replace('*', stamp);
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+el.downloadMenu.addEventListener('click', (event) => {
+  const format = event.target.closest('button')?.dataset.format;
+  if (!format) return;
+  saveFile(`transcript-*.${format}`, format === 'srt' ? asSrt() : `${asText()}\n`);
   closeMenu();
 });
 
@@ -930,6 +946,369 @@ el.clear.addEventListener('click', () => {
     },
   });
 });
+
+// ------------------------------------------------------------- AI summary
+
+// Desktop app only. The Mac side (ai.js, through preload.cjs) exposes window.parolaAI,
+// which runs a language model on this Mac through Ollama. The website has no such
+// object, so there this section does nothing and the Summary button stays hidden.
+const AI = window.parolaAI ?? null;
+const AI_KEY = 'parola:ai';
+const TIERS = { standard: 'Standard', better: 'Better', best: 'Best' };
+
+const ai = {
+  open: false,
+  phase: 'idle', // idle | checking | offer | installing | summarizing | error
+  model: 'standard',
+  status: null, // last answer from ai:status
+  text: '', // the summary, as Markdown
+  basedOn: '', // the transcript it was made from
+  note: '', // what is happening right now
+  error: '',
+  fraction: 0, // download progress
+};
+let aiRun = 0;
+let aiPainted = '';
+
+function restoreAI() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(AI_KEY) || 'null');
+    if (!saved) return;
+    if (saved.model in TIERS) ai.model = saved.model;
+    if (typeof saved.text === 'string') ai.text = saved.text;
+    if (typeof saved.basedOn === 'string') ai.basedOn = saved.basedOn;
+  } catch {}
+}
+
+function saveAI() {
+  try {
+    localStorage.setItem(AI_KEY, JSON.stringify({ model: ai.model, text: ai.text, basedOn: ai.basedOn }));
+  } catch {}
+}
+
+const transcriptForAI = () =>
+  paragraphs()
+    .map((p) => p.parts.join(' '))
+    .join('\n\n');
+
+const aiModel = () => ai.status?.models?.[ai.model] ?? null;
+const fitsMachine = (model) => !ai.status || model.minGb <= ai.status.machineGb;
+
+// The summary comes back as simple Markdown: headings, bullets, **bold**. It is turned into
+// elements here, never into HTML, so nothing in it can run as code.
+function renderMarkdown(markdown) {
+  const fragment = document.createDocumentFragment();
+  let list = null;
+  let lines = [];
+  const inline = (element, text) => {
+    text.split(/\*\*(.+?)\*\*/).forEach((part, index) => {
+      if (!part) return;
+      if (index % 2) {
+        const strong = document.createElement('strong');
+        strong.textContent = part;
+        element.append(strong);
+      } else element.append(part);
+    });
+  };
+  const flush = () => {
+    if (!lines.length) return;
+    const p = document.createElement('p');
+    inline(p, lines.join(' '));
+    fragment.append(p);
+    lines = [];
+  };
+  for (const raw of markdown.split('\n')) {
+    const line = raw.trim();
+    if (!line) {
+      flush();
+      list = null;
+      continue;
+    }
+    const heading = line.match(/^#{1,6}\s+(.*)$/) ?? line.match(/^\*\*([^*]+?):?\*\*:?$/);
+    if (heading) {
+      flush();
+      list = null;
+      const h = document.createElement('h3');
+      inline(h, heading[1].replace(/\*\*/g, '').replace(/:$/, ''));
+      fragment.append(h);
+      continue;
+    }
+    const bullet = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (bullet) {
+      flush();
+      const tag = /^\d/.test(line) ? 'ol' : 'ul';
+      if (list?.tagName.toLowerCase() !== tag) {
+        list = document.createElement(tag);
+        fragment.append(list);
+      }
+      const li = document.createElement('li');
+      inline(li, bullet[1]);
+      list.append(li);
+      continue;
+    }
+    list = null;
+    lines.push(line);
+  }
+  flush();
+  return fragment;
+}
+
+const asPlainText = (markdown) =>
+  markdown
+    .replace(/^#{1,6}\s+(.*)$/gm, (_m, title) => title.replace(/\*\*/g, '').toUpperCase())
+    .replace(/\*\*/g, '')
+    .replace(/^\s*[-*]\s+/gm, '• ');
+
+function card(title, text, meta, actions) {
+  const box = document.createElement('div');
+  box.className = 'summary-card';
+  if (title) {
+    const h = document.createElement('h3');
+    h.textContent = title;
+    box.append(h);
+  }
+  for (const paragraph of [text, meta].filter(Boolean)) {
+    const p = document.createElement('p');
+    if (paragraph === meta) p.className = 'meta';
+    p.textContent = paragraph;
+    box.append(p);
+  }
+  if (actions?.length) {
+    const row = document.createElement('div');
+    row.className = 'summary-actions';
+    for (const { label, run, primary } of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = primary ? 'button-primary' : 'button-ghost';
+      button.textContent = label;
+      button.onclick = run;
+      row.append(button);
+    }
+    box.append(row);
+  }
+  return box;
+}
+
+const megabytes = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
+
+let menuPainted = '';
+function fillModelMenu() {
+  const models = ai.status?.models;
+  el.aiModel.disabled = ai.phase === 'installing';
+  const key = JSON.stringify([ai.model, ai.status?.machineGb, models && Object.values(models).map((model) => model.present)]);
+  if (key === menuPainted) return;
+  menuPainted = key;
+  el.aiModel.replaceChildren();
+  for (const key of Object.keys(TIERS)) {
+    const model = models?.[key];
+    const option = document.createElement('option');
+    option.value = key;
+    if (!model) option.textContent = TIERS[key];
+    else {
+      const note = !fitsMachine(model) ? `needs ${model.minGb} GB memory` : model.present ? 'downloaded' : megabytes(model.mb);
+      option.textContent = `${TIERS[key]} · ${model.name} · ${note}`;
+      option.disabled = !fitsMachine(model);
+    }
+    el.aiModel.append(option);
+  }
+  el.aiModel.value = ai.model;
+}
+
+function paintSummary() {
+  const key = [ai.phase, ai.model, ai.error, ai.text, ai.status ? 1 : 0].join('\u0000');
+  if (key === aiPainted) {
+    if (ai.phase === 'installing') el.summaryBody.querySelector('.summary-progress div')?.style.setProperty('width', `${Math.round(ai.fraction * 100)}%`);
+    return;
+  }
+  aiPainted = key;
+  const model = aiModel();
+  const body = el.summaryBody;
+
+  if (ai.phase === 'checking') {
+    body.replaceChildren(card('', 'Checking…'));
+    body.firstChild.querySelector('p').prepend(Object.assign(document.createElement('span'), { className: 'summary-spinner' }));
+  } else if (ai.phase === 'offer' && model) {
+    body.replaceChildren(
+      card(
+        'Summarize on your Mac',
+        `Parola can condense your transcript into a short overview and bullet points. It uses ${model.name}, a language model by ${model.maker} that runs on this Mac through Ollama, so your words never leave your computer.`,
+        `One-time ${megabytes(model.mb)} download. Works offline afterwards. Needs about ${model.minGb} GB of memory.`,
+        [
+          { label: 'Download and summarize', primary: true, run: installModel },
+          { label: 'Not now', run: closeSummary },
+        ],
+      ),
+    );
+  } else if (ai.phase === 'installing' && model) {
+    const box = card('Downloading', `${model.name} is downloading. You can keep transcribing in the meantime; the summary starts as soon as it is ready.`, null, [
+      { label: 'Cancel', run: () => AI.cancel() },
+    ]);
+    const bar = document.createElement('div');
+    bar.className = 'summary-progress';
+    bar.append(document.createElement('div'));
+    bar.firstChild.style.width = `${Math.round(ai.fraction * 100)}%`;
+    box.querySelector('.summary-actions').before(bar);
+    body.replaceChildren(box);
+  } else if (ai.phase === 'error') {
+    const box = card('Couldn’t summarize', ai.error, null, [
+      { label: 'Try again', primary: true, run: runSummary },
+      { label: 'Close', run: closeSummary },
+    ]);
+    box.querySelector('p').classList.add('error');
+    body.replaceChildren(box);
+  } else if (ai.text) {
+    body.replaceChildren(renderMarkdown(ai.text));
+  } else if (ai.phase === 'summarizing') {
+    body.replaceChildren(card('', ai.note || 'Reading the transcript…'));
+    body.firstChild.querySelector('p').prepend(Object.assign(document.createElement('span'), { className: 'summary-spinner' }));
+  } else {
+    body.replaceChildren(card('Nothing to summarize yet', 'Record or dictate something first, then press Summary.'));
+  }
+}
+
+function refreshSummary() {
+  if (!AI) return;
+  const hasFinals = state.items.some((item) => item.final);
+  el.ai.disabled = !hasFinals && !ai.open && !ai.text;
+  el.ai.setAttribute('aria-pressed', String(ai.open));
+  el.summary.hidden = !ai.open;
+  document.body.classList.toggle('has-summary', ai.open);
+  document.body.classList.toggle('is-summarizing', ai.phase === 'summarizing' && Boolean(ai.text));
+  if (!ai.open) return;
+
+  fillModelMenu();
+  paintSummary();
+
+  const stale = Boolean(ai.text) && ai.phase === 'idle' && hasFinals && transcriptForAI() !== ai.basedOn;
+  el.summaryUpdate.hidden = !stale;
+  el.summaryCopy.disabled = !ai.text;
+  el.summarySave.disabled = !ai.text;
+
+  let note = '';
+  if (ai.phase === 'summarizing') note = ai.note || 'Working…';
+  else if (ai.phase === 'idle' && ai.text) note = stale ? 'The transcript has changed since this summary. Press Update to redo it.' : `Written by ${aiModel()?.name ?? 'a language model'} on this Mac. Check anything important against the transcript.`;
+  el.summaryStatus.textContent = note;
+  el.summaryStatus.hidden = !note;
+}
+
+function setAIPhase(phase, extra = {}) {
+  Object.assign(ai, { phase, ...extra });
+  refresh();
+}
+
+// Finds out whether the chosen model is ready, then summarizes or offers the download.
+async function runSummary() {
+  const run = ++aiRun;
+  setAIPhase('checking', { error: '' });
+  const status = await AI.status();
+  if (run !== aiRun) return;
+  if (status.error) return setAIPhase('error', { error: status.error });
+  ai.status = status;
+  if (!fitsMachine(status.models[ai.model])) {
+    // A choice saved on a Mac with more memory, or one made before the memory was known.
+    ai.model = Object.keys(TIERS).filter((key) => fitsMachine(status.models[key])).at(-1) ?? 'standard';
+    saveAI();
+  }
+  if (status.busy === 'install') return setAIPhase('installing'); // installModel is still waiting for it
+  if (!status.models[ai.model].present) return setAIPhase('offer');
+  await summarizeNow(run);
+}
+
+// The download carries on if the panel is closed meanwhile; the summary follows when it is done.
+async function installModel() {
+  aiRun++;
+  setAIPhase('installing', { fraction: 0 });
+  const result = await AI.install(ai.model);
+  if (ai.phase !== 'installing') return;
+  if (result.error === 'cancelled') return setAIPhase('offer');
+  if (result.error) return setAIPhase('error', { error: result.error });
+  ai.status = result;
+  toast(`${aiModel()?.name ?? 'The model'} is ready. Summaries now work offline.`);
+  await summarizeNow(++aiRun);
+}
+
+async function summarizeNow(run) {
+  const text = transcriptForAI();
+  if (!text) return setAIPhase('idle', { text: '', basedOn: '' });
+  setAIPhase('summarizing', { text: '', basedOn: text, note: 'Reading the transcript…' });
+  const result = await AI.summarize(text, state.language, ai.model);
+  if (run !== aiRun) return;
+  if (result.error === 'cancelled') return;
+  if (result.error === 'not-installed') return setAIPhase('offer');
+  if (result.error) return setAIPhase('error', { error: result.error, text: '' });
+  ai.text = result.text;
+  saveAI();
+  setAIPhase('idle', { note: '' });
+}
+
+function openSummary() {
+  ai.open = true;
+  if ((ai.text && ai.phase === 'idle') || ai.phase === 'installing') return refresh();
+  runSummary();
+}
+
+function closeSummary() {
+  ai.open = false;
+  if (ai.phase === 'summarizing' || ai.phase === 'checking') {
+    aiRun++;
+    AI.cancel();
+    ai.phase = 'idle';
+    if (!ai.text) ai.basedOn = '';
+  }
+  refresh();
+}
+
+if (AI) {
+  restoreAI();
+  el.ai.hidden = false;
+
+  AI.onProgress(({ fraction }) => {
+    ai.fraction = fraction;
+    paintSummary();
+  });
+  AI.onSummary(({ text, status }) => {
+    if (ai.phase !== 'summarizing') return;
+    if (status) ai.note = status;
+    if (text) ai.text = text;
+    refresh();
+  });
+  AI.onReset(() => {
+    // The models were removed from the Help menu: the next summary offers the download again.
+    ai.status = null;
+    if (ai.phase === 'summarizing' || ai.phase === 'installing') setAIPhase('idle', { text: '', basedOn: '' });
+  });
+
+  el.ai.addEventListener('click', () => (ai.open ? closeSummary() : openSummary()));
+  el.summaryClose.addEventListener('click', closeSummary);
+  el.summaryUpdate.addEventListener('click', runSummary);
+
+  el.aiModel.addEventListener('change', () => {
+    if (ai.phase === 'installing') return;
+    ai.model = el.aiModel.value;
+    saveAI();
+    runSummary(); // a different model means a new summary, or its download first
+  });
+
+  el.summaryCopy.addEventListener('click', async () => {
+    const copied = await copyText(asPlainText(ai.text)).catch(() => false);
+    toast(copied ? 'Summary copied to clipboard' : 'Couldn’t copy. Select the text and copy it manually.');
+  });
+
+  el.summarySave.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const open = el.summarySaveMenu.hidden;
+    closeMenu();
+    el.summarySaveMenu.hidden = !open;
+    el.summarySave.setAttribute('aria-expanded', String(open));
+  });
+
+  el.summarySaveMenu.addEventListener('click', (event) => {
+    const format = event.target.closest('button')?.dataset.format;
+    if (!format) return;
+    saveFile(`summary-*.${format}`, `${format === 'md' ? ai.text : asPlainText(ai.text)}\n`);
+    closeMenu();
+  });
+}
 
 // --------------------------------------------------------------------- boot
 

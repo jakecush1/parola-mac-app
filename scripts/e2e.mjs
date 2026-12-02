@@ -81,6 +81,7 @@ async function pass({ offline }) {
     check(await page.evaluate(async () => Boolean(await navigator.gpu?.requestAdapter())), 'the graphics card is available (WebGPU)');
     const modes = await page.$$eval('#engine option', (options) => options.map((option) => option.value));
     check(modes.join() === 'fast,balanced,best', 'Fast, Balanced and Best are offered; Instant is not', modes.join());
+    check(await page.isVisible('#ai'), 'the AI Summary button is offered (the Mac side is connected to the page)');
 
     await page.selectOption('#engine', mode);
     await page.click('#mic');
