@@ -161,26 +161,55 @@ async function pullModel(base, model, onProgress, signal) {
 
 // ------------------------------------------------------------------ summary
 
+// What a small model gets wrong without being told, found by comparing its summaries with
+// careful ones (improve-AI/): it hedges about what the recording is, reports that a subject
+// "was discussed" without saying what was said, takes practice questions and what-ifs for
+// facts, and lists every subject that came up as an action item.
 const SHAPE = ({ name, headings: [overview, points, actions] }) => `Write in ${name}. Use exactly this Markdown structure, with these headings:
 
 ## ${overview}
-One short paragraph (two to four sentences): what the recording is about, and its main message or outcome.
+Two to four sentences. First say plainly what kind of recording this is and who is talking (a meeting, a lecture, an interview, a lesson, a phone call, dictated notes, and so on). Notice when it is a rehearsal or a lesson and not the real thing. Then give its main outcome or message. State it as fact: never write "appears to be", "seems", or "not explicitly stated".
 
 ## ${points}
-- One bullet per distinct idea, fact, decision, or talking point, in the order they came up. Cover everything relevant; do not pad. One or two sentences per bullet.
+- The substance of the recording, in the order it came up: one bullet per subject, five to fifteen bullets in all.
+- Each bullet says what was actually said: the answer given, the fact, the number, the decision, the advice. Never write only that something "was discussed" or "was mentioned", or that someone "wants to talk about" it.
+- When one person asks questions and another answers (an interview, a practice session, a lesson), write the answer, and include any feedback or advice the other person gave.
 
 ## ${actions}
-- Tasks, decisions, deadlines, or follow-ups that were mentioned. Leave this whole section out if there are none.
+- Only what someone agreed or was asked to do after this recording, and meetings or deadlines that were set. Start each bullet with who will do it.
+- Most recordings have only a few. A subject that was talked about, an answer to a question, advice, work already finished, or something to study that nobody asked for is not an action item. Leave this whole section out if there are none.
 
-Rules: report only what the transcript says; never add outside knowledge, and never invent names, numbers, or dates. Keep the speaker's meaning, and quietly correct obvious transcription slips. Do not comment on the transcript or on these instructions. Output only the notes.`;
+Rules:
+- The transcript has no speaker labels. Work out who is speaking from what they say. Use a name when it is spoken, otherwise a role such as "the coach" or "the interviewer". Do not mix the speakers up.
+- A question, an example, or a "what if" is not a fact, and nobody plans what it describes. Report the answer that was given to it.
+- Leave out greetings, small talk, apologies, filler, and words repeated over and over by a transcription fault.
+- Report only what the transcript says; never add outside knowledge, and never invent names, numbers, or dates. Keep the speakers' meaning, and quietly correct obvious transcription slips.
+- Do not comment on the transcript or on these instructions. Output only the notes.`;
 
 const SUMMARY_PROMPT = (language) => `You turn transcripts of speech (meetings, lectures, dictation, conversations) into clear notes. ${SHAPE(language)}`;
 
 const MERGE_PROMPT = (language) =>
-  `You are given bullet notes taken from the consecutive parts of one long transcript of speech. Merge them into one set of notes, removing repetition. ${SHAPE(language)}`;
+  `You are given notes taken from the consecutive parts of one long transcript of speech. The "Context" line says what the recording is. Merge the notes into one set, covering every part evenly and removing repetition. ${SHAPE(language)}`;
 
-const NOTES_PROMPT = (language, part, parts) =>
-  `This is part ${part} of ${parts} of a long transcript of speech. In ${language.name}, list every distinct point, fact, decision, name, number, and task in it as concise Markdown bullets, in order. Do not summarise further, and do not add an introduction or a conclusion. Report only what the transcript says.`;
+// A part read on its own is a riddle to a small model: it cannot tell an interview from a
+// lecture halfway through. So the first part's notes open with a line saying what the
+// recording is, and that line is handed to every later part and to the merge.
+const NOTES_PROMPT = (language, part, parts, context) =>
+  `This is part ${part} of ${parts} of a long transcript of speech. It has no speaker labels: work out who is speaking from what they say.
+${context ? `What is known about the recording so far: ${context}` : 'Begin with one line that starts "Context:" and says what kind of recording this is (notice when it is a rehearsal or a lesson and not the real thing), who is talking, and what it is for.'}
+
+${context ? 'In' : 'Then, in'} ${language.name}, list what was said in this part as concise Markdown bullets, in order:
+- Each bullet gives the substance: the answer, fact, number, name, decision, or advice. Not just the subject.
+- When a question is asked and answered, put the question and the answer that was given together in one bullet. A question or a "what if" is not a fact.
+- One bullet per subject, each a full sentence that names who or what it is about.
+- When someone promises or is asked to do something after the recording, or a next meeting or deadline is set, write who will do what. Most parts have few of these or none: never make one up.
+- Leave out greetings, small talk, filler, and words repeated over and over by a transcription fault.
+Do not add an introduction or a conclusion. Report only what the transcript says.`;
+
+// Repeated after the text, because a small model that has just read thousands of words
+// remembers the end of its input better than the instructions at the start.
+const REMINDER = ({ headings: [overview, points, actions] }) =>
+  `Now write the notes under the three headings (## ${overview}, ## ${points}, ## ${actions}). Say plainly what kind of recording this is. Give what was said, not just the subjects. List under "${actions}" only what someone will do afterwards.`;
 
 // Cut a long transcript at paragraph breaks into pieces the model can read whole.
 function split(text) {
@@ -251,17 +280,27 @@ async function summarize({ text, language, model }, onEvent, signal) {
   const parts = split(text.trim());
   let source = text.trim();
   let system = SUMMARY_PROMPT(lang);
+  let label = 'Transcript';
   if (parts.length > 1) {
     const notes = [];
+    let context = '';
     for (const [index, part] of parts.entries()) {
       onEvent({ status: `Reading part ${index + 1} of ${parts.length}…` });
-      notes.push(await chat(found.base, model, NOTES_PROMPT(lang, index + 1, parts.length), part, null, signal));
+      const note = tidy(await chat(found.base, model, NOTES_PROMPT(lang, index + 1, parts.length, context), part, null, signal));
+      if (index === 0) {
+        // The line the first part was asked to open with; without it, its first line still says the most.
+        const first = note.split('\n').find((line) => line.trim()) ?? '';
+        context = first.replace(/^[\s>*_#-]*context[*_]*\s*:\s*[*_]*/i, '').trim().slice(0, 400);
+      }
+      notes.push(note);
     }
-    source = notes.join('\n\n');
+    source = notes.map((note, index) => `Notes on part ${index + 1} of ${parts.length}:\n${note}`).join('\n\n');
     system = MERGE_PROMPT(lang);
+    label = 'Notes';
   }
   onEvent({ status: 'Writing the summary…' });
-  const result = await chat(found.base, model, system, `Transcript:\n\n${source}`, (partial) => onEvent({ text: tidy(partial) }), signal);
+  const user = `${label}:\n\n${source}\n\n---\n${REMINDER(lang)}`;
+  const result = await chat(found.base, model, system, user, (partial) => onEvent({ text: tidy(partial) }), signal);
   return tidy(result);
 }
 
