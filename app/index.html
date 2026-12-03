@@ -93,6 +93,15 @@
 
     <div class="dock-inner">
       <div class="dock-side dock-left">
+        <!-- What to listen to (desktop app only): shown when the Mac side can hear this Mac's sound. -->
+        <label id="sourceField" class="field" hidden>
+          <span>Listen to</span>
+          <select id="source">
+            <option value="mic">Microphone</option>
+            <option value="call">Call</option>
+            <option value="mac">Mac audio</option>
+          </select>
+        </label>
         <label class="field">
           <span>Language</span>
           <select id="language">

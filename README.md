@@ -8,6 +8,8 @@ Press the microphone and talk. Your words appear as you speak, with punctuation 
 
 This is the desktop version of [Parola on the web](https://maestra-dupe.vercel.app). It does the same thing in its own window, and it works without an internet connection once a speech model has been downloaded. Press Summary and a local AI model turns the transcript into an overview and bullet points, also on your Mac.
 
+It can also write down a call. Choose **Call** and Parola hears your microphone and the sound your Mac is playing, so what you say and what the others say both appear, in Zoom, Teams, Meet or any other app. Nothing joins the call.
+
 Looking for the code? [Run it from source](#run-it-from-source) takes four commands.
 
 ## Download
@@ -26,7 +28,7 @@ Or download the disk image and install it by hand:
 
 [Download for Intel Macs](https://github.com/jakecush1/parola-mac-app/releases/latest/download/Parola-x64.dmg) · [All versions](https://github.com/jakecush1/parola-mac-app/releases)
 
-Parola needs macOS 13 or newer. To see which Mac you have, open the Apple menu and choose About This Mac: a chip named "Apple M…" is Apple Silicon.
+Parola needs macOS 13 or newer, and macOS 14.2 or newer to listen to calls. To see which Mac you have, open the Apple menu and choose About This Mac: a chip named "Apple M…" is Apple Silicon.
 
 ### Install by hand
 
@@ -51,6 +53,7 @@ Press the microphone, or the space bar, to start and stop.
 | Balanced (default) | Whisper Small | 530 MB | English on most Macs |
 | Best | Whisper Large v3 Turbo | 680 MB | Highest accuracy, and Spanish, French or Italian |
 
+- **Listen to:** your microphone, a call (your microphone and the sound your Mac plays), or the sound your Mac plays on its own. See below.
 - **Languages:** English, Spanish, French, Italian.
 - **Models:** the first time you use an accuracy setting, its speech model downloads. After that it loads from your disk and needs no connection.
 - **Preview:** Balanced and Best show a quick grey preview while you talk, then replace it with the more accurate text when you pause.
@@ -60,6 +63,25 @@ Press the microphone, or the space bar, to start and stop.
 - **Microphone:** if you chose "Don't Allow" by mistake, Help → Microphone Settings… opens the place to change it.
 
 The models and the transcript are stored in `~/Library/Application Support/Parola`. Delete that folder to remove them.
+
+### Calls and Mac audio
+
+The **Listen to** menu chooses what Parola hears.
+
+| Listen to | Parola hears | For |
+| --- | --- | --- |
+| Microphone (default) | Your microphone | Dictating, or people in the room with you |
+| Call | Your microphone and the sound your Mac is playing | A call in Zoom, Teams, Meet, FaceTime or any other app: what you say and what the others say |
+| Mac audio | The sound your Mac is playing, not your microphone | A video, a podcast, a webinar |
+
+For a call, start or join it in its own app as usual, choose **Call** in Parola and press the microphone. Parola does not join the call, and the others see nothing extra. macOS gives Parola a copy of the sound it is playing, whichever app that comes from. The first time, macOS asks whether Parola may record this Mac's audio. Click **Allow**. That lets Parola hear the sound and nothing else; it never sees the screen.
+
+- **One transcript:** both sides appear together, in the order they were said. It does not mark who said what.
+- **Headphones are best.** Through the Mac's speakers, the microphone hears the other people too, a moment late. Parola then turns the microphone down while they speak, so words you say at the same moment as someone else can be lost. With headphones it notices that the microphone does not hear the Mac and leaves the microphone alone.
+- **Everything the Mac plays is heard,** also a notification sound, or music in another app.
+- **If the others' words do not appear,** the permission is probably off. Help → Mac Audio Settings… opens System Settings → Privacy & Security → Screen & System Audio Recording, where Parola goes under System Audio Recording Only. Parola also says so itself when no sound has come from the Mac after fifteen seconds.
+- **macOS 14.2 or newer.** Older versions can only do this with permission to record the whole screen, which Parola does not ask for. There the menu is not shown and Parola hears the microphone.
+- **Tell the people on the call** that you are transcribing it. In many places the law requires that they agree.
 
 ### AI summary
 
@@ -138,7 +160,15 @@ npm test -- dist/mac-arm64/Parola.app  # a built app
 npm test -- --mode balanced            # another accuracy setting
 ```
 
-The check starts Parola with a simulated microphone that plays a spoken sentence, and checks that the sentence comes out as text and that the Summary button is connected to the Mac side. It then starts Parola again with the network blocked, to check that it works offline. It uses its own copy of the speech models, in `.e2e/`, so the first run downloads one. It cannot check the real microphone, because only a person can answer the permission prompt.
+The check starts Parola with simulated sound devices that play a spoken sentence, and checks that the sentence comes out as text when Parola listens to the microphone, to the Mac's sound, and to both as on a call. It also checks that the Summary button is connected to the Mac side, that the page is refused the screen and the camera, and that the microphone is turned down on a call only when it may be hearing the Mac. It then starts Parola again with the network blocked, to check that it works offline, and once more with devices that play silence, to check that Parola says so when no sound comes from the Mac. It uses its own copy of the speech models, in `.e2e/`, so the first run downloads one. It cannot check the real microphone, because only a person can answer the permission prompt.
+
+The real sound of the Mac has a check of its own, which you can hear:
+
+```sh
+npm test -- --aloud
+```
+
+After the checks above, it starts Parola as an app of its own, plays the sentence out loud (or into your headphones) with another program, the way a call app plays the other people, and checks that Parola writes it down. The first time, macOS asks whether the app may record this Mac's audio, and you have to click Allow and run it again. From source the app is called Electron; a built app is called Parola.
 
 ## Publish a new version
 
@@ -155,10 +185,11 @@ This sets the version number, commits, tags and pushes. GitHub then builds both 
 | Path | What it does |
 | --- | --- |
 | `install.sh` | The one-line install: downloads the newest release for the Mac's chip into Applications |
-| `main.js` | The Mac side: the window, the menu, the microphone permission, and serving the page |
+| `main.js` | The Mac side: the window, the menu, the microphone permission, handing the page the Mac's sound for calls, and serving the page |
 | `ai.js` | The AI summary: starts the bundled Ollama (or talks to one already running), downloads the model, and asks it for the notes |
-| `preload.cjs` | The bridge that lets the page ask `ai.js` for a summary, and nothing else |
+| `preload.cjs` | The bridge that lets the page ask `ai.js` for a summary and learn whether this Mac can hand over its sound, and nothing else |
 | `app/` | The page: microphone, transcript, controls and speech recognition |
+| `app/call-mixer.js` | Joins the microphone and the Mac's sound into one signal for a call |
 | `scripts/vendor.mjs` | Fetches the speech library into `app/vendor/` and the Ollama runtime into `vendor/ollama/`, pinned to versions and checked against hashes |
 | `scripts/e2e.mjs` | The check described above |
 | `scripts/make-icon.mjs`, `build/` | The app icon and how it is drawn |
@@ -172,20 +203,24 @@ The page in `app/` is the website's code. `worker.js` and `audio-processor.js` a
 - `app.js` has no "Instant (online)" setting. It relies on a speech service that only works inside Chrome.
 - `app.js` points to System Settings when the microphone is blocked. The website points to the browser's address bar.
 - `app.js` has the AI summary section, `index.html` the Summary button and the summary panel, and `styles.css` the panel's styles. The section does nothing without `window.parolaAI`, which only the desktop app provides, so the website can carry these parts unchanged with the button hidden.
+- `app.js` has the Mac sound section and lets `openMic` open more than the microphone, `index.html` has the Listen to menu, `styles.css` its few rules, and `call-mixer.js` is a file the website does not have. They do nothing without `window.parolaMac`, which only the desktop app provides, so the website can carry these parts unchanged too, with the menu hidden.
 
 To bring a change over from the website, copy the two identical files as they are, and keep those differences in the other three.
+
+Listening to a call needs no helper program and no virtual sound device. The page asks Chromium to capture, the way a website asks to share a screen, and `main.js` answers with the Mac's sound alone and no picture. Chromium gets that sound from macOS (a Core Audio tap, new in macOS 14.2), which is what asks the person for permission. In the page the sound arrives as a stream like the microphone's. `call-mixer.js` adds the two together and turns the microphone down while the Mac plays, unless it can tell that the microphone does not hear the Mac, and the result goes through the same speech recognition as before.
 
 The AI summary is the only part of the app that is not in the page. `ai.js` runs on the Mac side, starts the Ollama runtime from the app's Resources folder on a private port with its models in `~/Library/Application Support/Parola/ai/models`, and streams the model's answer to the page over the bridge in `preload.cjs`. Transcripts longer than the model's context are summarised in parts, then merged. The prompts and the model list are at the top of `ai.js`; to offer a different model, add a line to `MODELS`. How speech is recognised is described in [the website's README](https://github.com/jakecush1/Maestra-dupe#how-it-works).
 
 ## Privacy
 
-Your audio and your transcript are processed on your Mac and are not sent anywhere. The only things Parola uses the network for are downloading the speech models, from the [Hugging Face Hub](https://huggingface.co/onnx-community), and, if you ask for a summary, the language model, from the [Ollama library](https://ollama.com/library).
+Your audio and your transcript are processed on your Mac and are not sent anywhere. That includes the sound of a call. The only things Parola uses the network for are downloading the speech models, from the [Hugging Face Hub](https://huggingface.co/onnx-community), and, if you ask for a summary, the language model, from the [Ollama library](https://ollama.com/library).
 
 ## Limits
 
 - Accuracy depends on your microphone and how much background noise there is. A headset helps a lot.
 - Whisper is given one language at a time. It does not follow a speaker who switches language mid-sentence.
-- It does not label who is speaking.
+- It does not label who is speaking, on a call either: your words and the others' are one transcript.
+- Listening to calls is tried with simulated sound and with real sound played by another program on one Mac. A real call through the Mac's speakers has not been tried; how well the microphone is kept from repeating the others there rests on the simulation.
 - The AI summary is written by a small language model. It can misread the transcript or leave things out, and it cannot know anything that was not said.
 - It is developed and tested on Apple Silicon. The Intel build has only been started on an Apple Silicon Mac, not tried on an Intel one.
 - The app does not update itself. To update, run the install line again, or download the newest version and replace the old one.

@@ -3,8 +3,11 @@
 // The page is the website's own code. It is served from the app's files at
 // app://parola/, an address Chromium treats like https, so the microphone,
 // workers, WebGPU and storage behave the way they do online.
+//
+// One thing the website cannot do is added here: hearing the sound the Mac is
+// playing, so that both sides of a call can be written down (see setPermissions).
 
-import { app, BrowserWindow, dialog, Menu, protocol, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, systemPreferences } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +19,17 @@ const ORIGIN = 'app://parola';
 const REPOSITORY = 'https://github.com/jakecush1/parola-mac-app';
 const WEBSITE = 'https://maestra-dupe.vercel.app';
 const MICROPHONE_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
+const MAC_SOUND_SETTINGS = 'x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture';
+
+// Since macOS 14.2 an app can ask to hear what the Mac is playing and nothing more
+// ("System Audio Recording Only" in System Settings). Before that, the only way was
+// permission to record the whole screen, which Parola does not ask for. So "Call"
+// and "Mac audio" are offered from 14.2 on.
+const MAC_SOUND = (() => {
+  if (process.platform !== 'darwin') return false;
+  const [major, minor = 0] = process.getSystemVersion().split('.').map(Number);
+  return major > 14 || (major === 14 && minor >= 2);
+})();
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -81,16 +95,31 @@ async function microphoneAllowed() {
   return status === 'granted';
 }
 
+// The page may listen and nothing else: to the microphone ("media") and, for calls, to the
+// sound this Mac is playing. Chromium files the second under "display-capture", the same
+// heading as sharing a screen, so every step below lets sound through and refuses pictures.
 function setPermissions() {
   const allowed = new Set(['media', 'clipboard-sanitized-write']);
+  if (MAC_SOUND) allowed.add('display-capture');
 
   session.defaultSession.setPermissionCheckHandler((_contents, permission, origin) => ours(origin) && allowed.has(permission));
 
   session.defaultSession.setPermissionRequestHandler((_contents, permission, respond, details) => {
     if (!ours(details.requestingUrl) || !allowed.has(permission)) return respond(false);
-    if (permission !== 'media') return respond(true);
-    if (details.mediaTypes?.some((type) => type !== 'audio')) return respond(false); // the microphone only, never the camera
+    if (permission === 'clipboard-sanitized-write') return respond(true);
+    if (details.mediaTypes?.some((type) => type !== 'audio')) return respond(false); // sound only, never the camera or the screen
+    if (permission === 'display-capture') return respond(true); // macOS asks the person itself, the first time
     microphoneAllowed().then(respond, () => respond(false));
+  });
+
+  // What the page gets when it asks to capture: the Mac's sound ("loopback"), and no picture.
+  session.defaultSession.setDisplayMediaRequestHandler((request, respond) => {
+    const soundOnly = MAC_SOUND && ours(request.frame?.url) && request.audioRequested && !request.videoRequested;
+    respond(soundOnly ? { audio: 'loopback' } : null);
+  });
+
+  ipcMain.handle('mac:sound-settings', (event) => {
+    if (fromOurPage(event)) shell.openExternal(MAC_SOUND_SETTINGS);
   });
 }
 
@@ -109,6 +138,7 @@ function setMenu() {
         role: 'help',
         submenu: [
           { label: 'Microphone Settings…', click: () => shell.openExternal(MICROPHONE_SETTINGS) },
+          ...(MAC_SOUND ? [{ label: 'Mac Audio Settings…', click: () => shell.openExternal(MAC_SOUND_SETTINGS) }] : []),
           { label: 'Remove AI Summary Models…', click: removeAIModels },
           { type: 'separator' },
           { label: 'Parola on GitHub', click: () => shell.openExternal(REPOSITORY) },
@@ -155,7 +185,13 @@ function createWindow() {
     show: false,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 20, y: 24 },
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(ROOT, 'preload.cjs') },
+    webPreferences: {
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      preload: path.join(ROOT, 'preload.cjs'),
+      additionalArguments: MAC_SOUND ? ['--parola-mac-sound'] : [], // tells the page, through preload.cjs, to offer "Call" and "Mac audio"
+    },
   });
   const contents = window.webContents;
 

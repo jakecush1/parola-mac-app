@@ -1,5 +1,6 @@
 // Parola — page logic: microphone, transcript, and controls.
 // The speech recognition itself lives in worker.js.
+// In the desktop app it can also hear the sound the Mac is playing; see "Mac sound" below.
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,6 +24,26 @@ const MODES = {
 const MODEL_MB = { base: 140, small: 390, turbo: 540 };
 const LOCALES = { en: 'en-US', es: 'es-ES', fr: 'fr-FR', it: 'it-IT' };
 
+// What Parola listens to. The website hears the microphone. The desktop app can also hear
+// the sound the Mac is playing, which on a call is everyone else (see "Mac sound" below).
+const SOURCES = {
+  mic: {
+    waiting: 'Start speaking. Your words will appear here.',
+    listening: 'Listening…',
+    note: '',
+  },
+  call: {
+    waiting: 'Start talking, or let the others talk. Everyone’s words will appear here.',
+    listening: 'Listening to the call…',
+    note: 'Hears your microphone and the sound this Mac plays, so both sides of a call are written down. ',
+  },
+  mac: {
+    waiting: 'Play something on this Mac. Its words will appear here.',
+    listening: 'Listening to this Mac…',
+    note: 'Hears the sound this Mac plays, not your microphone. ',
+  },
+};
+
 // The desktop app has no "Instant (online)" mode: the speech service built into
 // Chrome is not available to other apps that embed Chromium, as this one does.
 const Recognition = null;
@@ -34,6 +55,8 @@ const el = {
   transcript: $('transcript'),
   language: $('language'),
   mode: $('engine'),
+  source: $('source'),
+  sourceField: $('sourceField'),
   mic: $('mic'),
   status: $('statusText'),
   timer: $('timer'),
@@ -64,6 +87,7 @@ const state = {
   phase: 'idle', // idle | starting | listening | stopping
   language: 'en',
   mode: gpuAvailable ? 'balanced' : 'fast',
+  source: 'mic', // what to listen to: mic | call | mac (the last two in the desktop app only)
   showTimes: false,
   items: [], // transcript pieces in order: { id, text, start, end, final, para, el }
   clock: 0, // seconds of audio heard since the transcript was last cleared
@@ -85,6 +109,7 @@ function restore() {
     if (!saved) return;
     if (saved.language in LOCALES) state.language = saved.language;
     if (saved.mode in MODES) state.mode = saved.mode;
+    if (saved.source in SOURCES) state.source = saved.source;
     state.showTimes = Boolean(saved.showTimes);
     if (Array.isArray(saved.segments)) {
       state.items = saved.segments
@@ -105,6 +130,7 @@ function save() {
         JSON.stringify({
           language: state.language,
           mode: state.mode,
+          source: state.source,
           showTimes: state.showTimes,
           segments: finals().map(({ text, start, end, para }) => ({ text, start, end, para })),
           elapsed: elapsed(),
@@ -132,7 +158,7 @@ const doneIds = new Set(); // ids that are finished; late previews for them are 
 
 const waitingEl = document.createElement('p');
 waitingEl.className = 'waiting';
-waitingEl.textContent = 'Start speaking. Your words will appear here.';
+waitingEl.textContent = SOURCES.mic.waiting;
 waitingEl.hidden = true;
 el.transcript.before(waitingEl);
 
@@ -330,9 +356,10 @@ function refresh() {
   document.body.classList.toggle('has-text', hasText);
   document.body.classList.toggle('no-meter', activeMode === 'browser');
   waitingEl.hidden = !(active && !hasText);
+  waitingEl.textContent = SOURCES[state.source].waiting;
 
   let text;
-  if (phase === 'listening') text = 'Listening…';
+  if (phase === 'listening') text = SOURCES[state.source].listening;
   else if (phase === 'stopping') text = 'Finishing up…';
   else if (phase === 'starting') text = loading?.text || 'Starting…';
   else if (errorText) text = errorText;
@@ -365,7 +392,7 @@ function refresh() {
     const megabytes = missingSpecs(state.mode).reduce((sum, spec) => sum + MODEL_MB[spec], 0);
     const download = megabytes ? ` One-time ${megabytes} MB download.` : '';
     const tip = state.language !== 'en' && state.mode !== 'best' ? ' Tip: “Best” is noticeably more accurate outside English.' : '';
-    el.privacy.textContent = `${MODES[state.mode].name} runs on your device. Your audio is never uploaded.${download}${tip}`;
+    el.privacy.textContent = `${SOURCES[state.source].note}${MODES[state.mode].name} runs on your device. Your audio is never uploaded.${download}${tip}`;
   }
 }
 
@@ -548,34 +575,46 @@ function onWorkerMessage(engine, data) {
 
 // ------------------------------------------------------------- microphone
 
-let mic = null; // { stream, context, node }
+let mic = null; // { streams, context, node }
 let prebuffer = [];
 
-async function openMic() {
+// Opens what `source` asks for: the microphone, the sound this Mac is playing (desktop app
+// only; see "Mac sound" below), or both.
+async function openMic(source = 'mic') {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('insecure'), { name: 'InsecureContext' });
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
-  });
-
-  let context;
-  let source;
+  const handle = { streams: [], context: null, node: null };
+  let voice = null;
+  let sound = null;
   try {
-    context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
-    source = context.createMediaStreamSource(stream);
-  } catch {
-    // Some browsers cannot resample the microphone for us; the worklet will.
-    await context?.close().catch(() => {});
-    context = new AudioContext();
-    source = context.createMediaStreamSource(stream);
-  }
+    if (source !== 'mac') {
+      voice = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+      });
+      handle.streams.push(voice);
+    }
+    if (source !== 'mic') {
+      sound = await openMacSound();
+      handle.streams.push(sound);
+    }
 
-  const handle = { stream, context, node: null };
-  try {
+    let inputs;
+    try {
+      handle.context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+      inputs = handle.streams.map((stream) => handle.context.createMediaStreamSource(stream));
+    } catch {
+      // Some browsers cannot resample the microphone for us; the worklet will.
+      await handle.context?.close().catch(() => {});
+      handle.context = new AudioContext();
+      inputs = handle.streams.map((stream) => handle.context.createMediaStreamSource(stream));
+    }
+    const { context } = handle;
+
     await context.audioWorklet.addModule('audio-processor.js');
     const node = new AudioWorkletNode(context, 'capture', { numberOfInputs: 1, numberOfOutputs: 1 });
     const silent = new GainNode(context, { gain: 0 });
-    source.connect(node).connect(silent).connect(context.destination);
+    const heard = sound ? await mixMacSound(context, voice && inputs[0], inputs.at(-1)) : inputs[0];
+    heard.connect(node).connect(silent).connect(context.destination);
     node.port.onmessage = (event) => onFrame(event.data);
     handle.node = node;
     if (context.state === 'suspended') await context.resume();
@@ -584,20 +623,22 @@ async function openMic() {
     throw error;
   }
 
-  stream.getAudioTracks()[0]?.addEventListener('ended', () => {
-    if (mic === handle && state.phase === 'listening') {
+  const watch = (stream, message) =>
+    stream?.getAudioTracks()[0]?.addEventListener('ended', () => {
+      if (mic !== handle || state.phase !== 'listening') return;
       stop();
-      toast('The microphone was disconnected.');
-    }
-  });
+      toast(message);
+    });
+  watch(voice, 'The microphone was disconnected.');
+  watch(sound, 'Parola can no longer hear this Mac’s sound.');
   return handle;
 }
 
 function releaseMic(handle = mic) {
   if (!handle) return;
   if (handle.node) handle.node.port.onmessage = null;
-  handle.stream.getTracks().forEach((track) => track.stop());
-  handle.context.close().catch(() => {});
+  for (const stream of handle.streams) stream.getTracks().forEach((track) => track.stop());
+  handle.context?.close().catch(() => {});
   if (handle === mic) mic = null;
 }
 
@@ -633,6 +674,8 @@ function describeError(error) {
       return 'Your microphone is busy in another app. Close it and try again.';
     case 'InsecureContext':
       return 'The microphone needs a secure page. Open this app from http://localhost or https.';
+    case 'MacSoundError':
+      return 'Parola couldn’t hear this Mac’s sound. Allow it under Help → Mac Audio Settings…, then try again.';
   }
   if (error?.message === 'model') return 'Couldn’t load the speech model. Check your connection and try again.';
   return 'Something went wrong starting the microphone. Please try again.';
@@ -721,6 +764,7 @@ async function start() {
   await gpuCheck; // may switch the mode if this browser has no usable GPU
   if (run !== runId) return;
   const mode = state.mode;
+  const source = state.source;
   activeMode = mode;
   refresh();
 
@@ -733,7 +777,7 @@ async function start() {
     const modelsReady = ensureModels(mode);
     modelsReady.catch(() => {}); // handled below; avoids a warning if the mic fails first
 
-    const handle = await openMic();
+    const handle = await openMic(source);
     if (run !== runId) return releaseMic(handle);
     mic = handle;
 
@@ -752,6 +796,7 @@ async function start() {
       closingPreview: separateFinal,
     });
     setPhase('listening');
+    if (source !== 'mic') watchMacSound();
     // Words spoken while a cached model was loading are not lost.
     const early = prebuffer.splice(0);
     if (performance.now() - began < PREBUFFER_MAX_WAIT) early.forEach(sendFrame);
@@ -946,6 +991,78 @@ el.clear.addEventListener('click', () => {
     },
   });
 });
+
+// --------------------------------------------------------------- Mac sound
+
+// Desktop app only. On a call, the other people are the sound this Mac is playing. The Mac
+// side (main.js, through preload.cjs) lets the page hear that sound, so "Call" writes down
+// both sides and "Mac audio" a video or a podcast. Nothing joins the call and nothing is
+// added to the other app: macOS gives Parola a copy of what it plays, once the person has
+// allowed it. The website has no window.parolaMac, so there the "Listen to" menu stays
+// hidden and Parola hears the microphone only.
+const MAC = window.parolaMac?.sound ? window.parolaMac : null;
+const MAC_QUIET_MS = 15000; // how long the Mac may stay silent before Parola says so
+
+let macHeard = false; // has any sound at all come from the Mac in this session?
+let macTimer = 0;
+
+async function openMacSound() {
+  try {
+    // Sound only: the Mac side refuses a request that asks for the screen.
+    return await navigator.mediaDevices.getDisplayMedia({
+      video: false,
+      // What the Mac plays is already a clean recording, so it is left as it is.
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+  } catch (error) {
+    console.error('Could not open this Mac’s sound:', error);
+    throw Object.assign(new Error('mac sound'), { name: 'MacSoundError' });
+  }
+}
+
+// Joins the microphone (if there is one) and the Mac's sound into one signal; see call-mixer.js.
+async function mixMacSound(context, voice, sound) {
+  await context.audioWorklet.addModule('call-mixer.js');
+  const mixer = new AudioWorkletNode(context, 'call-mixer', { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [1] });
+  voice?.connect(mixer, 0, 0);
+  sound.connect(mixer, 0, 1);
+  macHeard = false;
+  mixer.port.onmessage = ({ data }) => {
+    if (data.mac > 0) macHeard = true;
+  };
+  return mixer;
+}
+
+// A Mac that Parola is not allowed to hear sounds exactly like a Mac that is playing nothing:
+// silence. So when nothing at all has come from it after a while, say so, once.
+function watchMacSound() {
+  clearTimeout(macTimer);
+  const run = runId;
+  macTimer = setTimeout(() => {
+    if (macHeard || run !== runId || state.phase !== 'listening') return;
+    toast('No sound from this Mac yet. If something is playing, Parola may not be allowed to hear it.', {
+      label: 'Open Settings',
+      run: () => MAC.openSettings(),
+    });
+  }, MAC_QUIET_MS);
+}
+
+if (MAC) {
+  el.sourceField.hidden = false;
+  document.body.classList.add('has-sources');
+
+  // Like changing the accuracy: a session that is under way starts again with the new choice.
+  el.source.addEventListener('change', async () => {
+    const wasActive = state.phase === 'listening' || state.phase === 'starting';
+    if (wasActive) stop();
+    await whenIdle();
+    state.source = el.source.value;
+    errorText = '';
+    save();
+    refresh();
+    if (wasActive) start();
+  });
+}
 
 // ------------------------------------------------------------- AI summary
 
@@ -1322,6 +1439,8 @@ function applyCapabilities() {
   }
   if (state.mode === 'browser' && !Recognition) state.mode = 'fast';
   el.mode.value = state.mode;
+  if (!MAC) state.source = 'mic'; // only the desktop app can hear the Mac's sound
+  el.source.value = state.source;
 
   if (location.protocol === 'file:') {
     el.notice.innerHTML =
