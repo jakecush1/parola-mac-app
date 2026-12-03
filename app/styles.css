@@ -543,6 +543,8 @@ body.is-listening.no-meter .mic-ring { animation: breathe 1.8s ease-in-out infin
 }
 
 .summary-tools { display: flex; flex: none; gap: 0; }
+/* The panel's tools sit at the top of the window, so their menu opens downward. */
+.summary-tools .menu-list { top: calc(100% + 8px); bottom: auto; }
 .summary-tools .tool { min-width: 44px; padding: 5px 6px 4px; font-size: 0.625rem; }
 .summary-tools .tool svg { width: 18px; height: 18px; }
 

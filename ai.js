@@ -168,22 +168,25 @@ async function pullModel(base, model, onProgress, signal) {
 const SHAPE = ({ name, headings: [overview, points, actions] }) => `Write in ${name}. Use exactly this Markdown structure, with these headings:
 
 ## ${overview}
-Two to four sentences. First say plainly what kind of recording this is and who is talking (a meeting, a lecture, an interview, a lesson, a phone call, dictated notes, and so on). Notice when it is a rehearsal or a lesson and not the real thing. Then give its main outcome or message. State it as fact: never write "appears to be", "seems", or "not explicitly stated".
+Two to four sentences. First say plainly what kind of recording this is and who is talking (a meeting, a lecture, an interview, a lesson, a phone call, dictated notes, and so on). Notice when it is a rehearsal or a lesson and not the real thing. Then give its main outcome or message: the result, the conclusion, or what was decided, including anything the speakers say did not work or was not reached. State it as fact: never write "appears to be", "seems", or "not explicitly stated".
 
 ## ${points}
 - The substance of the recording, in the order it came up: one bullet per subject, five to fifteen bullets in all.
 - Each bullet says what was actually said: the answer given, the fact, the number, the decision, the advice. Never write only that something "was discussed" or "was mentioned", or that someone "wants to talk about" it.
+- Include every result and number that was given, each with what it measures and what it belongs to. When several numbers come close together, give each one separately and do not swap them.
 - When one person asks questions and another answers (an interview, a practice session, a lesson), write the answer, and include any feedback or advice the other person gave.
 
 ## ${actions}
 - Only what someone agreed or was asked to do after this recording, and meetings or deadlines that were set. Start each bullet with who will do it.
-- Most recordings have only a few. A subject that was talked about, an answer to a question, advice, work already finished, or something to study that nobody asked for is not an action item. Leave this whole section out if there are none.
+- Most recordings have only a few, and a talk, lecture, or dictation by one speaker usually has none. Never guess what someone might do next. A subject that was talked about, an answer to a question, advice, work already finished, or something to study that nobody asked for is not an action item. Leave this whole section out if there are none.
 
 Rules:
 - The transcript has no speaker labels. Work out who is speaking from what they say. Use a name when it is spoken, otherwise a role such as "the coach" or "the interviewer". Do not mix the speakers up.
 - A question, an example, or a "what if" is not a fact, and nobody plans what it describes. Report the answer that was given to it.
 - Leave out greetings, small talk, apologies, filler, and words repeated over and over by a transcription fault.
-- Report only what the transcript says; never add outside knowledge, and never invent names, numbers, or dates. Keep the speakers' meaning, and quietly correct obvious transcription slips.
+- Keep apart what the speakers did themselves and what they say other people did.
+- The transcript was made by speech recognition, which mishears words, above all names, abbreviations, and technical terms. When a word makes no sense where it stands, write the word that was clearly meant (if the letters of an abbreviation do not match the words it is said to stand for, trust the words). Do not take a misheard everyday word for a name.
+- Report only what the transcript says; never add outside knowledge, and never invent names, numbers, or dates. Keep the speakers' meaning.
 - Do not comment on the transcript or on these instructions. Output only the notes.`;
 
 const SUMMARY_PROMPT = (language) => `You turn transcripts of speech (meetings, lectures, dictation, conversations) into clear notes. ${SHAPE(language)}`;
@@ -204,12 +207,14 @@ ${context ? 'In' : 'Then, in'} ${language.name}, list what was said in this part
 - One bullet per subject, each a full sentence that names who or what it is about.
 - When someone promises or is asked to do something after the recording, or a next meeting or deadline is set, write who will do what. Most parts have few of these or none: never make one up.
 - Leave out greetings, small talk, filler, and words repeated over and over by a transcription fault.
+- Speech recognition mishears names, abbreviations, and technical terms: when a word makes no sense where it stands, write the word that was clearly meant.
+- Keep every number with what it measures.
 Do not add an introduction or a conclusion. Report only what the transcript says.`;
 
 // Repeated after the text, because a small model that has just read thousands of words
 // remembers the end of its input better than the instructions at the start.
 const REMINDER = ({ headings: [overview, points, actions] }) =>
-  `Now write the notes under the three headings (## ${overview}, ## ${points}, ## ${actions}). Say plainly what kind of recording this is. Give what was said, not just the subjects. List under "${actions}" only what someone will do afterwards.`;
+  `Now write the notes: ## ${overview}, then ## ${points}, then ## ${actions} only if someone in the recording agreed or was asked to do something afterwards (otherwise stop after ${points}). Say plainly what kind of recording this is and how it turned out. Give what was said, with its numbers, not just the subjects.`;
 
 // Cut a long transcript at paragraph breaks into pieces the model can read whole.
 function split(text) {
@@ -258,12 +263,12 @@ async function chat(base, model, system, user, onText, signal) {
   return text;
 }
 
-// Small models sometimes answer "none" under Action items instead of leaving the section out.
+// Small models sometimes answer "none" under Action items, as a bullet or a bare line, instead of leaving the section out.
 const ACTION_HEADINGS = Object.values(LANGUAGES)
   .map((language) => language.headings[2])
   .join('|');
 const EMPTY_ACTIONS = new RegExp(
-  `\\n##\\s*(?:${ACTION_HEADINGS})\\s*\\n(?:\\s*[-*•]\\s*\\(?(?:none|n/a|no action items|nothing|aucun[e]?s?|ninguno|ninguna|nessun[oa]?)[^\\n]*\\)?\\s*)+$`,
+  `\\n##\\s*(?:${ACTION_HEADINGS})\\s*\\n(?:\\s*(?:[-*•]\\s*)?\\(?(?:none|n/a|no action items|nothing|aucun[e]?s?|ninguno|ninguna|nessun[oa]?)[^\\n]*\\)?\\s*)+$`,
   'i',
 );
 function tidy(text) {
